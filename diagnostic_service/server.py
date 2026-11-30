@@ -91,40 +91,23 @@ class DiagnosticService(diagnostic_pb2_grpc.DiagnosticServiceServicer):
         try:
             conn = get_db_connection()
             cur = conn.cursor()
-            status_filtro = request.status_filtro.strip().upper()
-            
-            if status_filtro in ["EM_ANALISE", "CONCLUIDO"]:
-                query = """
-                    SELECT d.id, d.cliente_nome, d.veiculo_id, v.modelo,
-                           d.peca_id, p.nome, d.descricao_sintoma, d.status,
-                           to_char(d.data_criacao, 'YYYY-MM-DD HH24:MI:SS')
-                    FROM diagnosticos d
-                    JOIN veiculos v ON d.veiculo_id = v.id
-                    JOIN pecas p ON d.peca_id = p.id
-                    WHERE d.status = %s
-                    ORDER BY d.id DESC;
-                """
-                cur.execute(query, (status_filtro,))
+            st = request.status_filtro.strip().upper()
+            if st in ["EM_ANALISE", "CONCLUIDO"]:
+                cur.execute("SELECT id, cliente_nome, veiculo_id, peca_id, descricao_sintoma, status, to_char(data_criacao, 'YYYY-MM-DD HH24:MI:SS') FROM diagnosticos WHERE status = %s ORDER BY id DESC;", (st,))
             else:
-                query = """
-                    SELECT d.id, d.cliente_nome, d.veiculo_id, v.modelo,
-                           d.peca_id, p.nome, d.descricao_sintoma, d.status,
-                           to_char(d.data_criacao, 'YYYY-MM-DD HH24:MI:SS')
-                    FROM diagnosticos d
-                    JOIN veiculos v ON d.veiculo_id = v.id
-                    JOIN pecas p ON d.peca_id = p.id
-                    ORDER BY d.id DESC;
-                """
-                cur.execute(query)
-
+                cur.execute("SELECT id, cliente_nome, veiculo_id, peca_id, descricao_sintoma, status, to_char(data_criacao, 'YYYY-MM-DD HH24:MI:SS') FROM diagnosticos ORDER BY id DESC;")
             rows = cur.fetchall()
             cur.close()
-
-            diagnosticos = [diagnostic_pb2.Diagnostico(
-                id=r[0], cliente_nome=r[1], veiculo_id=r[2], veiculo_modelo=r[3],
-                peca_id=r[4], peca_nome=r[5], descricao_sintoma=r[6], status=r[7], data_criacao=r[8]
-            ) for r in rows]
-            return diagnostic_pb2.ListaDiagnosticosResponse(diagnosticos=diagnosticos)
+            vc, pc, out = {}, {}, []
+            for r in rows:
+                if r[2] not in vc:
+                    rv = catalog_stub.ObterVeiculoPorId(catalog_pb2.IdRequest(id=r[2]), timeout=5.0)
+                    vc[r[2]] = rv.veiculo.modelo if rv.encontrado else f"Veículo #{r[2]}"
+                if r[3] not in pc:
+                    rp = catalog_stub.ObterPecaPorId(catalog_pb2.IdRequest(id=r[3]), timeout=5.0)
+                    pc[r[3]] = rp.peca.nome if rp.encontrado else f"Peça #{r[3]}"
+                out.append(diagnostic_pb2.Diagnostico(id=r[0], cliente_nome=r[1], veiculo_id=r[2], veiculo_modelo=vc[r[2]], peca_id=r[3], peca_nome=pc[r[3]], descricao_sintoma=r[4], status=r[5], data_criacao=r[6]))
+            return diagnostic_pb2.ListaDiagnosticosResponse(diagnosticos=out)
         finally:
             if conn: conn.close()
 
@@ -145,38 +128,20 @@ class DiagnosticService(diagnostic_pb2_grpc.DiagnosticServiceServicer):
             if status_atual == "CONCLUIDO":
                 return diagnostic_pb2.DiagnosticoResponse(sucesso=False, mensagem="Esta ordem já foi concluída anteriormente.")
 
-            # 1. Consulta peça e sua categoria no CatalogService
             resp_peca = catalog_stub.ObterPecaPorId(catalog_pb2.IdRequest(id=peca_id), timeout=5.0)
+            if resp_peca.encontrado and resp_peca.peca.quantidade_estoque < 1:
+                return diagnostic_pb2.DiagnosticoResponse(sucesso=False, mensagem=f"Estoque insuficiente para '{resp_peca.peca.nome}'.")
             preco_peca = resp_peca.peca.preco if resp_peca.encontrado else 150.00
             categoria_peca = resp_peca.peca.categoria if resp_peca.encontrado else "GERAL"
 
-            # 2. Executa baixa física da peça
-            resp_estoque = catalog_stub.BaixarEstoque(
-                catalog_pb2.BaixarEstoqueRequest(peca_id=peca_id, quantidade=1), timeout=5.0
-            )
-            if not resp_estoque.sucesso:
-                return diagnostic_pb2.DiagnosticoResponse(sucesso=False, mensagem=resp_estoque.mensagem)
-
-            # 3. Dispara BillingService com categoria para cálculo de mão de obra dinâmica
             resp_fatura = billing_stub.GerarFatura(
-                billing_pb2.GerarFaturaRequest(
-                    diagnostico_id=diag_id,
-                    valor_peca=preco_peca,
-                    categoria_peca=categoria_peca
-                ), timeout=5.0
+                billing_pb2.GerarFaturaRequest(diagnostico_id=diag_id, valor_peca=preco_peca, categoria_peca=categoria_peca), timeout=5.0
             )
             if not resp_fatura.sucesso:
-                return diagnostic_pb2.DiagnosticoResponse(
-                    sucesso=False, mensagem=f"Falha ao gerar fatura no BillingService: {resp_fatura.mensagem}"
-                )
+                return diagnostic_pb2.DiagnosticoResponse(sucesso=False, mensagem=f"Falha ao gerar fatura: {resp_fatura.mensagem}")
 
-            # 4. Atualiza ordem no Cloud SQL
-            cur.execute(
-                "UPDATE diagnosticos SET status = 'CONCLUIDO' WHERE id = %s RETURNING cliente_nome, veiculo_id, descricao_sintoma, data_criacao;",
-                (diag_id,)
-            )
+            cur.execute("SELECT cliente_nome, veiculo_id, descricao_sintoma, data_criacao FROM diagnosticos WHERE id = %s;", (diag_id,))
             c_nome, v_id, desc, dt = cur.fetchone()
-            conn.commit()
             cur.close()
 
             d = diagnostic_pb2.Diagnostico(

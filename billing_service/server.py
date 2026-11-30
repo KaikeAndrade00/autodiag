@@ -18,6 +18,8 @@ sys.path.append(os.path.join(BASE_DIR, 'protos'))
 
 import billing_pb2
 import billing_pb2_grpc
+import catalog_pb2, catalog_pb2_grpc
+catalog_stub = catalog_pb2_grpc.CatalogServiceStub(grpc.insecure_channel(os.getenv('CATALOG_HOST', 'localhost:50051')))
 
 TABELA_MAO_DE_OBRA = {
     "ELETRICA": 90.00,
@@ -174,6 +176,12 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
                 RETURNING diagnostico_id, to_char(data_faturamento, 'YYYY-MM-DD HH24:MI:SS');
             """, (forma, valor_final, desconto, fat_id))
             diag_id, dt = cur.fetchone()
+            cur.execute("SELECT peca_id FROM diagnosticos WHERE id = %s;", (diag_id,))
+            peca_id = cur.fetchone()[0]
+            resp_est = catalog_stub.BaixarEstoque(catalog_pb2.BaixarEstoqueRequest(peca_id=peca_id, quantidade=1), timeout=5.0)
+            if not resp_est.sucesso:
+                conn.rollback()
+                return billing_pb2.FaturaResponse(sucesso=False, mensagem=resp_est.mensagem)
             cur.execute("UPDATE diagnosticos SET status = 'CONCLUIDO' WHERE id = %s;", (diag_id,))
             conn.commit()
             cur.close()

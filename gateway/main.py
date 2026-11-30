@@ -10,7 +10,8 @@ import re
 import grpc
 from datetime import datetime, timedelta
 from typing import Optional
-import jwt
+import bcrypt, psycopg2, jwt
+from dotenv import load_dotenv
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Query
 from fastapi.responses import JSONResponse, FileResponse
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.append(BASE_DIR)
+load_dotenv(os.path.join(BASE_DIR, '.env'))
 sys.path.append(os.path.join(BASE_DIR, 'protos'))
 
 import catalog_pb2
@@ -30,7 +32,8 @@ import diagnostic_pb2_grpc
 import billing_pb2
 import billing_pb2_grpc
 
-JWT_SECRET = os.getenv("JWT_SECRET", "autodiag_segredo_super_seguro_2026")
+JWT_SECRET = os.environ["JWT_SECRET_KEY"]
+DB_CFG = dict(host=os.environ["DB_HOST"], database=os.environ["DB_NAME"], user=os.environ["DB_USER"], password=os.environ.get("DB_PASSWORD") or os.environ["DB_PASS"], port=os.environ.get("DB_PORT", "5432"))
 JWT_ALGORITHM = "HS256"
 security_scheme = HTTPBearer(auto_error=False)
 
@@ -120,10 +123,15 @@ def renderizar_frontend():
 
 @app.post("/auth/login")
 def login(dados: LoginDTO):
-    if dados.usuario == "mecanico" and dados.senha == "123456":
-        token = jwt.encode({"sub": dados.usuario, "role": "tecnico", "exp": datetime.utcnow() + timedelta(hours=4)}, JWT_SECRET, algorithm=JWT_ALGORITHM)
-        return {"sucesso": True, "access_token": token, "token_type": "bearer"}
-    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenciais inválidas.")
+    conn = psycopg2.connect(**DB_CFG)
+    with conn, conn.cursor() as cur:
+        cur.execute("SELECT senha_hash, role FROM usuarios WHERE usuario = %s AND ativo = TRUE;", (dados.usuario,))
+        row = cur.fetchone()
+    conn.close()
+    if not row or not bcrypt.checkpw(dados.senha.encode(), row[0].encode()):
+        raise HTTPException(status_code=401, detail="Credenciais inválidas.")
+    token = jwt.encode({"sub": dados.usuario, "role": row[1], "exp": datetime.utcnow() + timedelta(hours=4)}, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return {"sucesso": True, "access_token": token, "token_type": "bearer"}
 
 @app.get("/api/v1/veiculos", dependencies=[Depends(autenticar_jwt)])
 def listar_veiculos():

@@ -603,7 +603,7 @@ async function confirmarAjusteModal() {
         });
         const data = await resp.json();
         if (resp.status === 200) {
-          showAlert("<b>Transação Distribuída Concluída:</b> " + data.mensagem, "success");
+          showAlert("<b>Fatura Gerada:</b> Confirme o pagamento no modal para concluir a OS.", "info");
           carregarCatalogos();
           carregarDiagnosticos();
           verFatura(id);
