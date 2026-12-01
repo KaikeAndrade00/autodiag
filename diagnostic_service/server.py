@@ -22,13 +22,14 @@ import catalog_pb2
 import catalog_pb2_grpc
 import billing_pb2
 import billing_pb2_grpc
+from grpc_utils import criar_canal_grpc
 
 CATALOG_HOST = os.getenv("CATALOG_HOST", "localhost:50051")
-catalog_channel = grpc.insecure_channel(CATALOG_HOST)
+catalog_channel = criar_canal_grpc(CATALOG_HOST)
 catalog_stub = catalog_pb2_grpc.CatalogServiceStub(catalog_channel)
 
 BILLING_HOST = os.getenv("BILLING_HOST", "localhost:50053")
-billing_channel = grpc.insecure_channel(BILLING_HOST)
+billing_channel = criar_canal_grpc(BILLING_HOST)
 billing_stub = billing_pb2_grpc.BillingServiceStub(billing_channel)
 
 def get_db_connection():
@@ -160,7 +161,7 @@ class DiagnosticService(diagnostic_pb2_grpc.DiagnosticServiceServicer):
             if conn: conn.close()
 
 def serve():
-    port = os.getenv('DIAGNOSTIC_PORT', '50052')
+    port = os.getenv('PORT') or os.getenv('DIAGNOSTIC_PORT', '50052')
     server = futures.ThreadPoolExecutor(max_workers=10)
     grpc_server = grpc.server(server)
     diagnostic_pb2_grpc.add_DiagnosticServiceServicer_to_server(DiagnosticService(), grpc_server)

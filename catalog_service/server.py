@@ -184,7 +184,7 @@ class CatalogService(catalog_pb2_grpc.CatalogServiceServicer):
             if conn: conn.close()
 
 def serve():
-    port = os.getenv('CATALOG_PORT', '50051')
+    port = os.getenv('PORT') or os.getenv('CATALOG_PORT', '50051')
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
     catalog_pb2_grpc.add_CatalogServiceServicer_to_server(CatalogService(), server)
     server.add_insecure_port(f'[::]:{port}')

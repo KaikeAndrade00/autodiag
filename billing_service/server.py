@@ -19,7 +19,8 @@ sys.path.append(os.path.join(BASE_DIR, 'protos'))
 import billing_pb2
 import billing_pb2_grpc
 import catalog_pb2, catalog_pb2_grpc
-catalog_stub = catalog_pb2_grpc.CatalogServiceStub(grpc.insecure_channel(os.getenv('CATALOG_HOST', 'localhost:50051')))
+from grpc_utils import criar_canal_grpc
+catalog_stub = catalog_pb2_grpc.CatalogServiceStub(criar_canal_grpc(os.getenv('CATALOG_HOST', 'localhost:50051')))
 
 TABELA_MAO_DE_OBRA = {
     "ELETRICA": 90.00,
@@ -201,7 +202,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
             if conn: conn.close()
 
 def serve():
-    port = os.getenv('BILLING_PORT', '50053')
+    port = os.getenv('PORT') or os.getenv('BILLING_PORT', '50053')
     server = futures.ThreadPoolExecutor(max_workers=10)
     grpc_server = grpc.server(server)
     billing_pb2_grpc.add_BillingServiceServicer_to_server(BillingService(), grpc_server)

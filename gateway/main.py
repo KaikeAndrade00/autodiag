@@ -31,6 +31,7 @@ import diagnostic_pb2
 import diagnostic_pb2_grpc
 import billing_pb2
 import billing_pb2_grpc
+from grpc_utils import criar_canal_grpc
 
 JWT_SECRET = os.environ["JWT_SECRET_KEY"]
 DB_CFG = dict(host=os.environ["DB_HOST"], database=os.environ["DB_NAME"], user=os.environ["DB_USER"], password=os.environ.get("DB_PASSWORD") or os.environ["DB_PASS"], port=os.environ.get("DB_PORT", "5432"))
@@ -55,13 +56,13 @@ CATALOG_HOST = os.getenv("CATALOG_HOST", "localhost:50051")
 DIAGNOSTIC_HOST = os.getenv("DIAGNOSTIC_HOST", "localhost:50052")
 BILLING_HOST = os.getenv("BILLING_HOST", "localhost:50053")
 
-catalog_channel = grpc.insecure_channel(CATALOG_HOST)
+catalog_channel = criar_canal_grpc(CATALOG_HOST)
 catalog_stub = catalog_pb2_grpc.CatalogServiceStub(catalog_channel)
 
-diagnostic_channel = grpc.insecure_channel(DIAGNOSTIC_HOST)
+diagnostic_channel = criar_canal_grpc(DIAGNOSTIC_HOST)
 diagnostic_stub = diagnostic_pb2_grpc.DiagnosticServiceStub(diagnostic_channel)
 
-billing_channel = grpc.insecure_channel(BILLING_HOST)
+billing_channel = criar_canal_grpc(BILLING_HOST)
 billing_stub = billing_pb2_grpc.BillingServiceStub(billing_channel)
 
 @app.exception_handler(RequestValidationError)
