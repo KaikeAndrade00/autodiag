@@ -135,43 +135,7 @@ Oficinas mecânicas e centros automotivos operam sob cenários críticos de neg�
 O AutoDiag foi construído como um ecossistema distribuído que desacopla responsabilidades em serviços especializados, substituindo monólitos tradicionais por uma malha de **microsserviços gRPC** coordenados por um **API Gateway**, consumindo banco de dados relacional gerenciado e garantindo proteção contra vendas duplicadas ou inconsistências contábeis.
 ---
 
-## 🏛️ Arquitetura Geral do Sistema
 
-O ecossistema combina dois modelos de comunicação complementares:
-* **Borda Externa (Client-to-Gateway):** Protocolo HTTP/1.1 com payloads em formato JSON e autenticação via tokens JWT (*JSON Web Tokens*).
-* **Malha Interna (Service-to-Service):** Protocolo gRPC sobre HTTP/2 com serialização binária via *Protocol Buffers* (Protobuf), garantindo multiplexação de chamadas, tipagem rígida e baixa latência.
-
-```text
-  [ Cliente Web (Navegador) ]             [ Nó Cliente de Carga (VM 2) ]
-              │                                          │
-              │ HTTP/REST (Porta 8000)                   │ HTTP/REST (Porta 8000)
-              ▼                                          ▼
-   ┌─────────────────────────────────────────────────────────────┐
-   │                FastAPI API Gateway (VM 1)                   │
-   │  - Autenticação & Autorização Stateless (JWT)               │
-   │  - Validação de Entrada & Rastreabilidade (Correlation ID)  │
-   │  - Tradução de Protocolos (HTTP/JSON <-> gRPC/Protobuf)     │
-   │  - Servidor de Arquivos Estáticos (Frontend SPA)            │
-   └──────┬───────────────────────┬───────────────────────┬──────┘
-          │ gRPC (:50051)         │ gRPC (:50052)         │ gRPC (:50053)
-          ▼                       ▼                       ▼
-   ┌───────────────┐       ┌───────────────┐       ┌───────────────┐
-   │ CatalogSvc    │       │ DiagnosticSvc │       │  BillingSvc   │
-   │               │       │ (Orquestrador)│       │               │
-   │ - Veículos    │       │ - Abertura OS │       │ - Mão de Obra │
-   │ - Estoque     │       │ - Fechamento  │       │ - Descontos   │
-   │ - Almoxarif.  │       │ - Coordenação │       │ - Faturamento │
-   └──────┬────────┘       └──────┬────────┘       └──────┬────────┘
-          │                       │                       │
-          └───────────────────────┼───────────────────────┘
-                                  ▼
-                   ┌─────────────────────────────┐
-                   │   GCP Cloud SQL (Postgres)  │
-                   │  - Trava Pessimista (Lock)  │
-                   │  - Garantias ACID           │
-                   └─────────────────────────────┘
-```
----
 
 ## ⚙️ Especificação dos Componentes e Microsserviços
 
@@ -306,33 +270,3 @@ A comunicação entre o API Gateway e os serviços de retaguarda é regida por e
 
 ---
 
-## 🧪 Teste de Concorrência e Validação Distribuída
-
-Para validar a integridade transacional perante a banca avaliadora, o script `client/cliente_concorrencia.py` recorre ao módulo `concurrent.futures.ThreadPoolExecutor` para submeter rajadas de requisições paralelas através da rede pública[, 4].
-
-### Cenário de Teste Executado
-* **Nó Emissor:** VM `autodiag-client` (instância remota).
-* **Alvo:** Rota `PUT /api/v1/diagnosticos/{id}/concluir` na VM `autodiag-server`.
-* **Carga Simultânea:** 5 requisições de quitação disparadas no mesmo milissegundo sobre a mesma OS em estado `EM ANÁLISE`.
-
-### Resultado Obtido no Terminal
-
-```text
-============================================================
-                    RESULTADOS DO TESTE                     
-============================================================
-Thread   | Status HTTP    | Latência   | Resultado da Transação
-------------------------------------------------------------
-Req #1   | HTTP 200       | 275.4ms    | ✔ SUCESSO (Fatura gerada e estoque debitado)
-Req #2   | HTTP 400       | 278.1ms    | 🛡️ BLOQUEADO (Esta ordem já foi concluída)
-Req #3   | HTTP 400       | 281.0ms    | 🛡️ BLOQUEADO (Esta ordem já foi concluída)
-Req #4   | HTTP 400       | 283.5ms    | 🛡️ BLOQUEADO (Esta ordem já foi concluída)
-Req #5   | HTTP 400       | 285.2ms    | 🛡️ BLOQUEADO (Esta ordem já foi concluída)
-
-[Conclusão Distribuída]
- • Transações Efetivadas: 1 (estoque debitado estritamente em 1 unidade)
- • Transações Bloqueadas: 4 (exclusão mútua garantida via FOR UPDATE)
-============================================================
-```
-
-O ensaio comprova que, mesmo sob carga concorrente originada externamente, o mecanismo de bloqueio pessimista assegura consistência estrita e preserva o inventário contra débitos duplicados.
